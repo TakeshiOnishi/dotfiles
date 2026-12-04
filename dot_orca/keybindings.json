@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "keybindings": {},
+  "platforms": {
+    "darwin": {
+      "tab.previousRecent": [],
+      "tab.previousAllTypes": [],
+      "tab.nextTerminal": [
+        "Ctrl+Tab"
+      ],
+      "tab.previousTerminal": [
+        "Ctrl+Shift+Tab"
+      ]
+    },
+    "linux": {},
+    "win32": {}
+  },
+  "migrations": {
+    "legacySettings": "done"
+  }
+}

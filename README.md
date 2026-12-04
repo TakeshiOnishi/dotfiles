@@ -148,3 +148,13 @@ chezmoi merge <target>         # ホーム側の変更をソースへ取り込�
 値まで固定のキーを Claude Code で変えると、`chezmoi diff` に出る。
 残したい値は、`chezmoi edit ~/.claude/settings.json` でテンプレートに書き写す。
 書き写さずに apply すると、テンプレートの値に戻る。
+
+## Orca の設定
+
+Orca のキー設定（`~/.orca/keybindings.json`）だけを管理する。
+一般設定（テーマ・通知など）は管理しない。
+
+| きっかけ | 手順 |
+| --- | --- |
+| Orca でキー設定を変えた | `chezmoi merge ~/.orca/keybindings.json` で元ファイルに取り込む |
+| dotfiles でキー設定を変えた | `chezmoi apply` で Orca に反映する |
