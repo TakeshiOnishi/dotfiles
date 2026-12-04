@@ -148,3 +148,35 @@ chezmoi merge <target>         # ホーム側の変更をソースへ取り込�
 値まで固定のキーを Claude Code で変えると、`chezmoi diff` に出る。
 残したい値は、`chezmoi edit ~/.claude/settings.json` でテンプレートに書き写す。
 書き写さずに apply すると、テンプレートの値に戻る。
+
+## Orca の設定
+
+Orca の設定は、保存先が2つに分かれている。
+
+| 設定 | 保存先 | dotfiles での扱い |
+| --- | --- | --- |
+| キー設定 | `~/.orca/keybindings.json` | `dot_orca/keybindings.json` で管理する |
+| 一般設定（テーマ・通知など） | Orca の SQLite | 管理しない。スナップショットを暗号化して残す |
+
+キー設定は、Orca の設定画面で変えると `~/.orca/keybindings.json` が書き換わる。
+変えたら `chezmoi merge ~/.orca/keybindings.json` で取り込む。
+
+一般設定は、Orca にエクスポート機能が無く、ファイルとしても配れない。
+何を設定したか分かるように、設定値の写しを `~/.orca/settings-snapshot.json` に残す。
+写しは `dot_orca/encrypted_settings-snapshot.json` に暗号化して置く。
+
+- 書き出しには `orca-settings-snapshot` を使う
+  - SQLite を読み取り専用で開き、Orca の設定は書き換えない
+  - 内部フラグ・アカウント・認証情報のキーは除く
+  - 環境変数の値は `<masked>` に伏せる
+
+```
+orca-settings-snapshot diff   # 写しと今の Orca の差分を見る
+orca-settings-snapshot save   # 今の Orca の設定で写しを上書きする
+```
+
+- 設定画面で変えたとき
+  - `save` で写しを更新し、`chezmoi re-add ~/.orca/settings-snapshot.json` で取り込む
+- 新しいマシンで合わせるとき
+  - `chezmoi apply` の後に `diff` を見て、設定画面で手で合わせる
+  - `save` を先に実行すると写しが上書きされる。`diff` を先に見る

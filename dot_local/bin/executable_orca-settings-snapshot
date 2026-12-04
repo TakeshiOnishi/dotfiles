@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Orca の一般設定を SQLite から JSON に書き出し、スナップショットと比べる。
+
+Orca の一般設定（テーマ・通知など）は SQLite に保存され、エクスポート機能も無い。
+そのため、設定値を読み取り専用で書き出し、dotfiles で目視の差分確認に使う。
+Orca の設定は書き換えない。反映は設定画面から手で行う。
+
+使い方:
+  orca-settings-snapshot show   今の設定を標準出力に書き出す
+  orca-settings-snapshot save   今の設定でスナップショットを上書きする
+  orca-settings-snapshot diff   スナップショットと今の設定の差分を出す
+"""
+
+import difflib
+import json
+import re
+import sqlite3
+import sys
+from pathlib import Path
+from urllib.parse import quote
+
+ORCA_DIR = Path.home() / "Library/Application Support/orca"
+SNAPSHOT = Path.home() / ".orca/settings-snapshot.json"
+
+# アプリの更新で値が勝手に変わる内部フラグ。差分の雑音になるので除く
+NOISE_KEY = re.compile(
+    r"(Migrated|Defaulted|MigrationApplied|Seed|Offer|Prompted|Dismissed)"
+    r"([A-Z].*)?$"
+)
+
+# 認証情報・アカウント・マシン固有の値。dotfiles には入れない
+EXCLUDED_KEYS = {
+    "activeClaudeManagedAccountId",
+    "activeCodexManagedAccountId",
+    "activeCodexManagedAccountIdsByRuntime",
+    "activeRuntimeEnvironmentId",
+    "claudeManagedAccounts",
+    "codexManagedAccounts",
+    "defaultLinearTeamSelection",
+    "defaultRepoSelection",
+    "machineName",
+    "minimaxGroupId",
+    "mobileEmulatorDefaultDeviceUdid",
+    "mobilePairingCustomAddress",
+    "mobilePairingCustomAddresses",
+    "opencodeSessionCookie",
+    "opencodeWorkspaceId",
+    "pluginConsents",
+    "telemetry",
+    "workspaceDirHistory",
+}
+SECRET_KEY = re.compile(r"cookie|token|secret|password|apikey|credential", re.I)
+
+# 環境変数の値には秘密が入りうる。名前だけ残し、値は伏せる
+MASK_VALUE_KEYS = {"agentDefaultEnv", "nativeChatShellEnvironmentVariables"}
+MASK = "<masked>"
+
+
+def active_profile_db() -> Path:
+    index = json.loads((ORCA_DIR / "orca-profile-index.json").read_text())
+    return ORCA_DIR / "profiles" / index["activeProfileId"] / "profile-state.db"
+
+
+def load_settings() -> dict:
+    db = active_profile_db()
+    # 読み取り専用で開く。Orca の起動中でも DB を書き換えない
+    conn = sqlite3.connect(f"file:{quote(str(db))}?mode=ro", uri=True)
+    try:
+        row = conn.execute(
+            "SELECT payload FROM profile_state_documents WHERE domain = 'settings'"
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        sys.exit(f"settings が見つからない: {db}")
+    return json.loads(row[0])
+
+
+def mask_values(value):
+    if isinstance(value, dict):
+        return {k: mask_values(v) if isinstance(v, (dict, list)) else MASK
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [mask_values(v) for v in value]
+    return MASK
+
+
+def filtered(settings: dict) -> dict:
+    result = {}
+    for key, value in settings.items():
+        if key in EXCLUDED_KEYS or SECRET_KEY.search(key) or NOISE_KEY.search(key):
+            continue
+        result[key] = mask_values(value) if key in MASK_VALUE_KEYS else value
+    return result
+
+
+def render() -> str:
+    return json.dumps(filtered(load_settings()), ensure_ascii=False,
+                      indent=2, sort_keys=True) + "\n"
+
+
+def main() -> None:
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    if command == "show":
+        sys.stdout.write(render())
+    elif command == "save":
+        SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
+        SNAPSHOT.write_text(render())
+        print(f"保存した: {SNAPSHOT}")
+    elif command == "diff":
+        if not SNAPSHOT.exists():
+            sys.exit(f"スナップショットが無い: {SNAPSHOT}")
+        diff = difflib.unified_diff(
+            SNAPSHOT.read_text().splitlines(keepends=True),
+            render().splitlines(keepends=True),
+            fromfile="スナップショット", tofile="今の Orca",
+        )
+        sys.stdout.writelines(diff)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
