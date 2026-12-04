@@ -153,30 +153,57 @@ chezmoi merge <target>         # ホーム側の変更をソースへ取り込�
 
 Orca の設定は、保存先が2つに分かれている。
 
-| 設定 | 保存先 | dotfiles での扱い |
-| --- | --- | --- |
-| キー設定 | `~/.orca/keybindings.json` | `dot_orca/keybindings.json` で管理する |
-| 一般設定（テーマ・通知など） | Orca の SQLite | 管理しない。スナップショットを暗号化して残す |
-
-キー設定は、Orca の設定画面で変えると `~/.orca/keybindings.json` が書き換わる。
-変えたら `chezmoi merge ~/.orca/keybindings.json` で取り込む。
+| 設定 | Orca の保存先 | 形式 | dotfiles での扱い |
+| --- | --- | --- | --- |
+| キー設定 | `~/.orca/keybindings.json` | JSON | そのまま管理する |
+| 一般設定（テーマ・通知など） | `~/Library/Application Support/orca/profiles/<プロファイル>/profile-state.db` | SQLite | 写しを暗号化して残す |
 
 一般設定は、Orca にエクスポート機能が無く、ファイルとしても配れない。
-何を設定したか分かるように、設定値の写しを `~/.orca/settings-snapshot.json` に残す。
-写しは `dot_orca/encrypted_settings-snapshot.json` に暗号化して置く。
+何を設定したか分かるように、設定値の写しを残す。
 
-- 書き出しには `orca-settings-snapshot` を使う
-  - SQLite を読み取り専用で開き、Orca の設定は書き換えない
-  - 内部フラグ・アカウント・認証情報のキーは除く
-  - 環境変数の値は `<masked>` に伏せる
+### 関係するファイル
 
-```
-orca-settings-snapshot diff   # 写しと今の Orca の差分を見る
-orca-settings-snapshot save   # 今の Orca の設定で写しを上書きする
-```
+| dotfiles の元ファイル | 配置先 | 中身 | 配置先を書き換えるもの |
+| --- | --- | --- | --- |
+| `dot_orca/keybindings.json` | `~/.orca/keybindings.json` | キー設定 | Orca の設定画面、`chezmoi apply` |
+| `dot_orca/encrypted_settings-snapshot.json` | `~/.orca/settings-snapshot.json` | 一般設定の写し（暗号化） | `orca-settings-snapshot save`、`chezmoi apply` |
+| `dot_local/bin/executable_orca-settings-snapshot` | `~/.local/bin/orca-settings-snapshot` | 写しを書き出すスクリプト | `chezmoi apply` |
 
-- 設定画面で変えたとき
-  - `save` で写しを更新し、`chezmoi re-add ~/.orca/settings-snapshot.json` で取り込む
-- 新しいマシンで合わせるとき
-  - `chezmoi apply` の後に `diff` を見て、設定画面で手で合わせる
-  - `save` を先に実行すると写しが上書きされる。`diff` を先に見る
+`profile-state.db` は dotfiles で管理しない。スクリプトが読むだけにする。
+
+### 写しの書き出し方
+
+`orca-settings-snapshot` は、次の順で写しを作る。
+
+1. `orca-profile-index.json` の `activeProfileId` から、使用中のプロファイルの `profile-state.db` を決める
+2. DB を読み取り専用（`mode=ro`）で開く
+   - Orca の起動中でも、DB を書き換えない
+3. `profile_state_documents` テーブルから、`domain` が `settings` の行の `payload` を読む
+   - `payload` は、一般設定を丸ごと入れた JSON
+4. 一部のキーを除く
+   - アプリの更新で値が変わる内部フラグ（`〜Migrated`・`〜Defaulted` など）
+   - アカウント・Cookie・テレメトリ・マシン名など
+5. 環境変数の値（`agentDefaultEnv` など）を `<masked>` に伏せる
+6. キーを名前順に並べ、2字下げの JSON にする
+   - 並びを固定して、差分に変わった値だけが出るようにする
+
+| コマンド | 動き | 書き込み先 |
+| --- | --- | --- |
+| `orca-settings-snapshot show` | 書き出した JSON を画面に出す | なし |
+| `orca-settings-snapshot diff` | 写しと今の設定の差分を出す | なし |
+| `orca-settings-snapshot save` | 今の設定で写しを上書きする | `~/.orca/settings-snapshot.json` |
+
+### 更新の流れ
+
+| きっかけ | 手順 |
+| --- | --- |
+| Orca でキー設定を変えた | `chezmoi merge ~/.orca/keybindings.json` で元ファイルに取り込む |
+| Orca で一般設定を変えた | `orca-settings-snapshot save` の後、`chezmoi re-add ~/.orca/settings-snapshot.json` で取り込む |
+| dotfiles でキー設定を変えた | `chezmoi apply` で Orca に反映する |
+| 新しいマシンで合わせる | `chezmoi apply` の後、`orca-settings-snapshot diff` を見て、設定画面で手で合わせる |
+
+- `save` の後に `chezmoi diff` を実行すると、取り込む前に変わった値を確認できる
+- `chezmoi re-add` は、暗号化した元ファイルにも使える。取り込むときに暗号化し直す
+- 新しいマシンでは、`save` を先に実行しない
+  - 写しが、まだ合わせていない今の設定で上書きされる
+- 一般設定の写しを Orca に戻す手段はない。反映は設定画面から手で行う
