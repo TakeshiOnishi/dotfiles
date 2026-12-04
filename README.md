@@ -22,6 +22,13 @@ chezmoi apply
 
 `init` 時にマシン種別（`personal` / `work`）を尋ねられる。
 
+コミット前の検査（`.githooks/`）を有効にする。clone ごとに1回実行する。
+
+```
+cd ~/dotfiles
+git config core.hooksPath .githooks
+```
+
 言語のバージョンは、マシンごとに mise で入れる。
 バージョンは `~/.config/mise/config.toml` に書かれ、dotfiles では管理しない。
 
@@ -167,7 +174,8 @@ Orca の設定は、保存先が2つに分かれている。
 | --- | --- | --- | --- |
 | `dot_orca/keybindings.json` | `~/.orca/keybindings.json` | キー設定 | Orca の設定画面、`chezmoi apply` |
 | `dot_orca/encrypted_settings-snapshot.json` | `~/.orca/settings-snapshot.json` | 一般設定の写し（暗号化） | `orca-settings-snapshot save`、`chezmoi apply` |
-| `dot_local/bin/executable_orca-settings-snapshot` | `~/.local/bin/orca-settings-snapshot` | 写しを書き出すスクリプト | `chezmoi apply` |
+| `dot_local/bin/executable_orca-settings-snapshot` | `~/.local/bin/orca-settings-snapshot` | 写しを書き出し、検査するスクリプト | `chezmoi apply` |
+| `.githooks/pre-commit` | 配置しない | コミット前に写しを検査する hook | ― |
 
 `profile-state.db` は dotfiles で管理しない。スクリプトが読むだけにする。
 
@@ -180,18 +188,51 @@ Orca の設定は、保存先が2つに分かれている。
    - Orca の起動中でも、DB を書き換えない
 3. `profile_state_documents` テーブルから、`domain` が `settings` の行の `payload` を読む
    - `payload` は、一般設定を丸ごと入れた JSON
-4. 一部のキーを除く
-   - アプリの更新で値が変わる内部フラグ（`〜Migrated`・`〜Defaulted` など）
-   - アカウント・Cookie・テレメトリ・マシン名など
-5. 環境変数の値（`agentDefaultEnv` など）を `<masked>` に伏せる
-6. キーを名前順に並べ、2字下げの JSON にする
+4. 許可リスト（スクリプトの `ALLOWED_KEYS`）にあるキーだけを残す
+5. キーを名前順に並べ、2字下げの JSON にする
    - 並びを固定して、差分に変わった値だけが出るようにする
 
 | コマンド | 動き | 書き込み先 |
 | --- | --- | --- |
 | `orca-settings-snapshot show` | 書き出した JSON を画面に出す | なし |
 | `orca-settings-snapshot diff` | 写しと今の設定の差分を出す | なし |
-| `orca-settings-snapshot save` | 今の設定で写しを上書きする | `~/.orca/settings-snapshot.json` |
+| `orca-settings-snapshot save` | 検査してから、今の設定で写しを上書きする | `~/.orca/settings-snapshot.json` |
+| `orca-settings-snapshot check [FILE]` | 写し（または FILE）を検査する | なし |
+
+### 秘密を入れないための検査
+
+写しは暗号化しているが、暗号化は秘密を守る手段として当てにしない。
+鍵が漏れれば履歴ごと読め、apply したマシンには平文で置かれ、外部の検出ツールでも調べられないため。
+そこで、平文のうちに3段で検査する。
+
+| 段 | 場所 | 防ぐ場面 |
+| --- | --- | --- |
+| 許可リスト | 書き出すとき | Orca の更新で、秘密を保存する設定が増えたとき |
+| 値の検査 | `save` の直前 | 許可したキーの値に、秘密が混ざったとき |
+| コミット前の検査 | `git commit` のとき | スクリプトを通さずに、写しがコミットに入るとき |
+
+- 許可リスト
+  - スクリプトの `ALLOWED_KEYS` にあるキーだけを書き出す
+  - 写しに入れないと決めたキーは `EXCLUDED_KEYS` に置く
+    - アカウント・Cookie・テレメトリ・マシン名など
+    - 自由入力のキー。起動引数・起動コマンド・環境変数・URL・プロンプト・Quick Commands など
+  - 内部フラグ（`〜Migrated`・`〜Defaulted` など）は、名前の形で除く
+  - どれにも当てはまらないキーは書き出さず、「未分類のキー」として名前だけを出す
+    - 秘密が入らないと確かめたら `ALLOWED_KEYS` に、入れないなら `EXCLUDED_KEYS` に足す
+- 値の検査
+  - 書き出す文字列をすべて、秘密らしい形で調べる
+    - GitHub・Slack・AWS・Google などのトークン、`sk-` の API キー
+    - 秘密鍵・JWT・URL に埋め込んだ認証情報・認証ヘッダー
+    - `token=`・`--api-key` のような代入や引数
+    - 英字と数字が混ざった、区切りの無い 32 字以上の文字列
+  - 見つけたら写しを保存せず、終了コード1で止まる
+  - 出すのは値の場所と疑いの種類だけで、値そのものは出さない
+- コミット前の検査
+  - `.githooks/pre-commit` が、コミットに入る写しを復号して `check` をかける
+    - 許可リストに無いキーがあっても止める
+  - 復号できないときも止める
+  - 有効にするには、clone ごとに `git config core.hooksPath .githooks` を1回実行する
+  - `.githooks/` は先頭が `.` なので、chezmoi はホームに配置しない
 
 ### 更新の流れ
 
@@ -202,6 +243,8 @@ Orca の設定は、保存先が2つに分かれている。
 | dotfiles でキー設定を変えた | `chezmoi apply` で Orca に反映する |
 | 新しいマシンで合わせる | `chezmoi apply` の後、`orca-settings-snapshot diff` を見て、設定画面で手で合わせる |
 
+- `save` が「未分類のキー」を出したら、許可リストに足すかを決める
+- `save` が検出ありで止まったら、その値を Orca の設定から外してから、もう一度 `save` する
 - `save` の後に `chezmoi diff` を実行すると、取り込む前に変わった値を確認できる
 - `chezmoi re-add` は、暗号化した元ファイルにも使える。取り込むときに暗号化し直す
 - 新しいマシンでは、`save` を先に実行しない
